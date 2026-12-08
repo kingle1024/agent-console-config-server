@@ -25,6 +25,9 @@ data class CustomerDto(val name: String, val fields: Map<String, String>)
 
 data class CustomerUnlockReq(val userId: String? = null, val password: String? = null)
 
+// customer_info.source — 앱에서 직접 등록·수정한 행(위키 동기화 대상 아님)
+private const val SOURCE_APP = "app"
+
 // customer_setting 의 열람 잠금 키("true"/"false", 행 없으면 잠금 ON)
 private const val LOCK_KEY = "lock_enabled"
 
@@ -35,6 +38,13 @@ data class CustomerSyncReq(
     val source: String? = null,
     // 건수가 절반 아래로 줄어드는 동기화는 위키 파싱 사고로 보고 막는다 — 정말 지운 거면 force=true.
     val force: Boolean? = null,
+)
+
+// 앱에서 고객사 1건 등록·수정 — mode=add 면 같은 이름이 있을 때 409, update 면 없을 때 404.
+data class CustomerItemReq(
+    val name: String? = null,
+    val fields: Map<String, String>? = null,
+    val mode: String? = null,
 )
 
 data class CustomerAccessLogDto(
@@ -51,11 +61,13 @@ data class CustomerAccessLogDto(
 //   POST   /api/customers/unlock         {userId,password} → 아마란스(genai) 로그인 확인 → 30분 열람 토큰
 //   DELETE /api/customers/unlock         토큰 폐기(잠그기)
 //   GET    /api/customers/detail?name=   고객사 1건 내용 — ★열 때마다 (누가, 어느 고객사, 언제) 기록★
-//   PUT    /api/customers                위키에서 다시 읽은 전체 목록으로 교체
+//   PUT    /api/customers                위키에서 다시 읽은 전체 목록으로 교체(앱에서 등록한 행은 건드리지 않음)
+//   POST   /api/customers/item           {name,fields,mode(add|update)} 앱에서 1건 등록·수정(위키 안 거침)
+//   DELETE /api/customers/item?name=     1건 삭제
 //   GET    /api/customers/logs[?name=]   열람·변경 기록(최근 300건)
 //   GET    /api/customers/lock           열람 잠금 설정 {enabled, updatedBy, updatedAt}
 //   PUT    /api/customers/lock           {enabled, updatedBy} — 앱 [설정]의 슈퍼관리자 토글(게이팅은 앱)
-//   (detail·PUT·logs 는 X-Customer-Token 필요)
+//   (detail·PUT·item·logs 는 X-Customer-Token 필요)
 //
 // 열람 잠금이 꺼져 있으면(lock_enabled=false) unlock 이 비밀번호 확인 없이 토큰을 준다 — 권한 목록 확인과
 // 열람 기록(누가·어느 고객사)은 그대로 남긴다. 기본값은 잠금 ON(행이 없을 때).
@@ -189,7 +201,10 @@ class CustomerController(
         if (incoming.isEmpty()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "고객사 목록이 비어 있습니다.")
         }
-        val existing = repo.findAll().associateBy { it.name }
+        val all = repo.findAll()
+        // 앱에서 직접 등록·수정한 행 — 위키에 없거나 위키 내용이 달라도 그대로 둔다.
+        val appNames = all.filter { it.source == SOURCE_APP }.map { it.name }.toSet()
+        val existing = all.filter { it.source != SOURCE_APP }.associateBy { it.name }
         if (req.force != true && incoming.size * 2 < existing.size) {
             throw ResponseStatusException(
                 HttpStatus.CONFLICT,
@@ -199,6 +214,7 @@ class CustomerController(
         val now = LocalDateTime.now()
         var changed = 0
         incoming.forEach { (name, dto) ->
+            if (name in appNames) return@forEach
             val json = mapper.writeValueAsString(dto.fields)
             val row = existing[name] ?: CustomerInfo(name = name)
             if (row.id != null && sameContent(row.fieldsJson, json)) {
@@ -214,6 +230,49 @@ class CustomerController(
         repo.deleteAll(removed)
         log(session.userId, "sync", detail = "${req.source.orEmpty()} 총 ${incoming.size}건, 변경 $changed, 삭제 ${removed.size}")
         return mapOf("count" to incoming.size, "changed" to changed, "removed" to removed.size)
+    }
+
+    @PostMapping("/item")
+    @Transactional
+    fun saveItem(
+        @RequestHeader("X-Customer-Token", required = false) token: String?,
+        @RequestBody req: CustomerItemReq,
+    ): Map<String, Any?> {
+        val session = requireSession(token)
+        requireCipher()
+        val name = req.name?.trim().orEmpty().take(200)
+        if (name.isEmpty()) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "고객사명을 입력하세요.")
+        val isAdd = req.mode != "update"
+        val found = repo.findByName(name)
+        if (isAdd && found != null) {
+            throw ResponseStatusException(HttpStatus.CONFLICT, "이미 '$name' 고객사가 있습니다. (추가가 아니라 수정으로)")
+        }
+        if (!isAdd && found == null) {
+            throw ResponseStatusException(HttpStatus.NOT_FOUND, "'$name' 고객사가 서버에 없습니다.")
+        }
+        val fields = req.fields.orEmpty().mapValues { it.value.trim() }.filterValues { it.isNotEmpty() }
+        val row = found ?: CustomerInfo(name = name)
+        row.fieldsJson = cipher.encrypt(mapper.writeValueAsString(fields))
+        row.updatedBy = session.userId
+        row.updatedAt = LocalDateTime.now()
+        row.source = SOURCE_APP
+        repo.save(row)
+        log(session.userId, if (isAdd) "add" else "update", customerName = name)
+        return mapOf("ok" to true, "name" to name, "count" to repo.count())
+    }
+
+    @DeleteMapping("/item")
+    @Transactional
+    fun deleteItem(
+        @RequestHeader("X-Customer-Token", required = false) token: String?,
+        @RequestParam name: String,
+    ): Map<String, Any?> {
+        val session = requireSession(token)
+        val row = repo.findByName(name.trim())
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "'$name' 고객사가 서버에 없습니다.")
+        repo.delete(row)
+        log(session.userId, "delete", customerName = row.name)
+        return mapOf("ok" to true, "count" to repo.count())
     }
 
     @GetMapping("/logs")
