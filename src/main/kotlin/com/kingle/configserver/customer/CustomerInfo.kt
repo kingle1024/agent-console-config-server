@@ -37,6 +37,10 @@ class CustomerInfo(
 
     @Column(name = "updated_at", nullable = false)
     var updatedAt: LocalDateTime = LocalDateTime.now(),
+
+    // 등록 경로 — "app"(앱에서 직접 등록·수정) / null(위키 동기화). 위키 동기화는 "app" 행을 덮거나 지우지 않는다.
+    @Column(name = "source", length = 20)
+    var source: String? = null,
 )
 
 // 누가 언제 접속정보를 열었는지/바꿨는지 — 자격증명을 서버로 모은 대신 열람 흔적을 남긴다.
