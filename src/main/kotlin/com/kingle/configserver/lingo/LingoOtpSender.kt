@@ -3,6 +3,7 @@ package com.kingle.configserver.lingo
 import com.kingle.configserver.memo.MemoController
 import com.kingle.configserver.memo.MemoReq
 import org.springframework.stereotype.Component
+import org.springframework.web.server.ResponseStatusException
 
 // OTP 를 본인에게 전달하는 길. 운영은 아마란스 쪽지, 테스트는 가짜로 바꿔 끼운다.
 fun interface LingoOtpSender {
@@ -21,7 +22,12 @@ class AmaranthMemoOtpSender(private val memo: MemoController) : LingoOtpSender {
         val content = "[회계링고] 로그인 코드: $code\n" +
             "${OTP_TTL_MINUTES}분 안에 회계링고 로그인 화면에 입력하세요. 한 번만 쓸 수 있습니다.\n" +
             "직접 요청하지 않았다면 이 쪽지는 무시하세요(코드를 아무에게도 알려주지 마세요)."
-        val result = memo.send(MemoReq(sender = loginId, recipients = listOf(loginId), content = content))
+        val result = try {
+            memo.send(MemoReq(sender = loginId, recipients = listOf(loginId), content = content))
+        } catch (e: ResponseStatusException) {
+            // 서버에 쪽지 토큰(AMARANT_*)이 없으면 503 — 사용자에겐 한글로
+            throw IllegalStateException("쪽지 발송 설정이 서버에 없습니다. 관리자에게 알려 주세요(${e.statusCode.value()})")
+        }
         if (result["ok"] != true) {
             throw IllegalStateException("쪽지 발송 실패(HTTP ${result["status"]})")
         }

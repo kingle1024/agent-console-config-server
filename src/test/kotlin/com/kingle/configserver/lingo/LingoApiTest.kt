@@ -122,9 +122,15 @@ class LingoApiTest {
         assertEquals("앨리스", verified.body["me"]["name"].asString())
         assertEquals(401, call("POST", "/api/lingo/auth/verify", mapOf("loginId" to "alice", "code" to code)).status, "같은 코드 재사용 불가")
 
-        // ── 토큰 없으면 데이터가 안 나간다
-        assertEquals(401, call("GET", "/api/lingo/sets").status)
-        assertEquals(401, call("GET", "/api/lingo/sets/alice", token = "lgweb_forged").status)
+        // ── 보기·신고는 로그인 없이, 추가·관리는 로그인 필수
+        assertEquals(200, call("GET", "/api/lingo/sets").status)
+        assertEquals(2, call("GET", "/api/lingo/sets/alice").body["questions"].size())
+        assertEquals(200, call("GET", "/api/lingo/docs/glossary").status)
+        assertEquals(401, call("GET", "/api/lingo/manage/sets").status)
+        assertEquals(401, call("PUT", "/api/lingo/manage/sets/alice/questions/new", mapOf("cat" to "기초", "q" to "x", "a" to true, "exp" to "y")).status)
+        assertEquals(401, call("POST", "/api/lingo/ai/questions", mapOf("questions" to emptyList<Any>())).status)
+        assertEquals(401, call("POST", "/api/lingo/tokens", mapOf("label" to "x")).status)
+        assertEquals(401, call("GET", "/api/lingo/manage/sets", token = "lgweb_forged").status)
 
         // ── 퀴즈: 공통 + 내 승인 문제
         val quiz = call("GET", "/api/lingo/sets/alice", token = alice).body
@@ -136,7 +142,7 @@ class LingoApiTest {
         val issued = call("POST", "/api/lingo/tokens", mapOf("label" to "Claude", "days" to 7), token = alice).body
         val ai = issued["token"].asString()
         assertTrue(ai.startsWith("lgai_"))
-        assertEquals(403, call("GET", "/api/lingo/sets", token = ai).status)
+        assertEquals(403, call("GET", "/api/lingo/manage/sets", token = ai).status)
         assertEquals(403, call("POST", "/api/lingo/tokens", mapOf("label" to "x"), token = ai).status)
         assertEquals("alice", call("GET", "/api/lingo/ai/guide", token = ai).body["set"].asString())
 
@@ -189,10 +195,14 @@ class LingoApiTest {
         assertEquals(200, call("POST", "/api/lingo/reports", mapOf("set" to "alice", "id" to "c001", "reason" to "정답이 틀렸어요"), token = alice).status)
         assertEquals(200, call("POST", "/api/lingo/reports", mapOf("set" to "alice", "id" to "q001", "reason" to "기타", "comment" to "애매"), token = bob).status)
         assertEquals(400, call("POST", "/api/lingo/reports", mapOf("set" to "alice", "id" to "q999"), token = alice).status)
+        // 로그인 없이 낸 신고는 신고자 없이 저장
+        assertEquals(200, call("POST", "/api/lingo/reports", mapOf("set" to "bob", "id" to "q001", "reason" to "기타")).status)
         val aliceReports = call("GET", "/api/lingo/manage/reports", token = alice).body
         assertEquals(listOf("alice/q001"), aliceReports.items().map { it["set"].asString() + "/" + it["id"].asString() })
         assertEquals("bob", aliceReports[0]["reporter"].asString())
-        assertEquals(2, call("GET", "/api/lingo/manage/reports", token = boss).body.size())
+        val bossReports = call("GET", "/api/lingo/manage/reports", token = boss).body.items()
+        assertEquals(3, bossReports.size)
+        assertTrue(bossReports.first { it["set"].asString() == "bob" }["reporter"].isNull)
         val commonReport = call("GET", "/api/lingo/manage/reports", token = boss).body.first { it["set"].asString() == "common" }["no"].asLong()
         assertEquals(403, call("POST", "/api/lingo/manage/reports/$commonReport", mapOf("status" to "done"), token = alice).status)
         val handled = call("POST", "/api/lingo/manage/reports/$commonReport", mapOf("status" to "done", "memo" to "고침"), token = boss).body

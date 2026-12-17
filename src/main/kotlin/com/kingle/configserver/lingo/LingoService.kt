@@ -41,6 +41,9 @@ data class SetSummaryDto(val set: String, val owner: String, val subtitle: Strin
 
 fun lingoError(status: HttpStatus, message: String): Nothing = throw ResponseStatusException(status, message)
 
+// 로그인 없이도 되는 API(신고)에서 쓴다 — 토큰을 보냈으면 그 사람, 아니면 null.
+fun HttpServletRequest.lingoPrincipalOrNull(): LingoPrincipal? = getAttribute(LINGO_PRINCIPAL_ATTR) as? LingoPrincipal
+
 fun HttpServletRequest.lingoPrincipal(): LingoPrincipal =
     getAttribute(LINGO_PRINCIPAL_ATTR) as? LingoPrincipal ?: lingoError(HttpStatus.UNAUTHORIZED, "로그인이 필요합니다")
 

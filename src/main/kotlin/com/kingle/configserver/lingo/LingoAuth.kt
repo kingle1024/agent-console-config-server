@@ -38,8 +38,11 @@ class LingoAccess(
 }
 
 /**
- * /api/lingo/ 아래 전부 인증 — Authorization: Bearer <토큰>. 토큰은 SHA-256 해시로 찾는다.
+ * /api/lingo/ 아래 인증 — Authorization: Bearer <토큰>. 토큰은 SHA-256 해시로 찾는다.
  *  - 로그인(OTP 요청·확인)과 이관(admin/import, 자체 검사)은 토큰 없이 들어온다.
+ *  - 보기(묶음 목록·퀴즈·용어·흐름 GET)와 문제 신고(POST reports)는 로그인 없이도 된다(사용자 결정 2026-12-17:
+ *    "문제 추가할 때만 인증, 다른 사람 문제 보는 건 상관없음"). 토큰을 같이 보내면 신고자로 기록한다.
+ *  - 추가·수정·검수·신고 처리·토큰 발급·AI 추가는 로그인 필수.
  *  - AI 토큰은 /api/lingo/ai/ 아래 만 쓸 수 있다(퀴즈·관리·토큰 발급 불가).
  * 기존 앱 API 의 X-Api-Key(ReportApiSecurity) 와는 경로가 겹치지 않는다 — 브라우저(Vercel)에 그 키를 둘 수 없어서다.
  */
@@ -50,6 +53,14 @@ class LingoAuth(
     @Value("\${lingo.web-origins:*}") private val webOrigins: String,
 ) : WebMvcConfigurer {
     private val openPaths = setOf("/api/lingo/auth/otp", "/api/lingo/auth/verify", "/api/lingo/admin/import")
+    private val publicReadPaths = listOf(Regex("^/api/lingo/sets(/[^/]+)?$"), Regex("^/api/lingo/docs/.+$"))
+
+    // 로그인 없이 되는 요청: 보기(GET) + 문제 신고(POST)
+    private fun isPublic(request: HttpServletRequest): Boolean {
+        val uri = request.requestURI
+        return (request.method == "GET" && publicReadPaths.any { it.matches(uri) }) ||
+            (request.method == "POST" && uri == "/api/lingo/reports")
+    }
 
     override fun addCorsMappings(registry: CorsRegistry) {
         val origins = webOrigins.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
@@ -67,6 +78,9 @@ class LingoAuth(
                     return true
                 }
                 val principal = resolve(request.getHeader("Authorization"))
+                if (principal == null && isPublic(request)) {
+                    return true
+                }
                 if (principal == null) {
                     return deny(response, 401, "로그인이 필요합니다(토큰이 없거나 만료·폐기됨)")
                 }

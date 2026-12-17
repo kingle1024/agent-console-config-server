@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.RestController
 data class NewReportReq(val set: String? = null, val id: String? = null, val reason: String? = null, val comment: String? = null)
 
 /**
- * 퀴즈 화면용(웹 로그인 필요) — 구 menu-study 의 공개 API 자리.
+ * 퀴즈 화면용(로그인 없이도 됨 — 보기·신고는 공개) — 구 menu-study 의 공개 API 자리.
  *  GET  /api/lingo/sets              묶음 목록(승인·검수대기 문제 수)
  *  GET  /api/lingo/sets/{set}        퀴즈용 묶음(공통 + 그 사람, 승인 문제만)
  *  GET  /api/lingo/docs/glossary     용어 사전
@@ -54,7 +54,7 @@ class LingoQuizController(
                 reason = req.reason?.trim()?.take(40).orEmpty(),
                 comment = req.comment?.trim()?.take(1000).orEmpty(),
                 snapshotJson = service.toJson(service.quizDto(question)),
-                reporterId = request.lingoPrincipal().loginId,
+                reporterId = request.lingoPrincipalOrNull()?.loginId,
             )
         )
         return mapOf("ok" to true, "no" to saved.id!!)
