@@ -86,6 +86,13 @@ amaranth:
 encrypt:
   key: ${ENCRYPT_KEY:local-dev-encrypt-key-please-change}
 
+# 회계링고(/api/lingo/**) — 웹(Vercel)·AI 연결. 로그인은 아마란스 쪽지 OTP(위 amaranth.access-token 으로 발송).
+#  - admins: 관리자 로그인ID(쉼표). 묶음 주인이 아니어도 로그인되고 모든 묶음·신고를 관리한다. ★cloudtype env LINGO_ADMINS★
+#  - web-origins: 브라우저 호출을 허용할 출처(쉼표, 패턴 가능 — 예: https://acct-lingo.vercel.app). ★cloudtype env LINGO_WEB_ORIGINS★
+lingo:
+  admins: ${LINGO_ADMINS:}
+  web-origins: ${LINGO_WEB_ORIGINS:*}
+
 management:
   endpoints:
     web:
