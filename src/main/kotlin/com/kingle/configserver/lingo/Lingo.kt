@@ -38,6 +38,14 @@ class LingoSet(
     @Column(name = "cats_json", nullable = false, columnDefinition = "TEXT")
     var catsJson: String = "{}",
 
+    // 시험 기출 묶음처럼 공통 용어 문제를 섞지 않는 묶음(null = false)
+    @Column(name = "no_common")
+    var noCommon: Boolean? = null,
+
+    // 회계 흐름 문서가 없는 묶음 — 화면이 흐름 링크를 숨긴다(null = false)
+    @Column(name = "no_flow")
+    var noFlow: Boolean? = null,
+
     @Column(name = "updated_at", nullable = false)
     var updatedAt: LocalDateTime = LocalDateTime.now(),
 )
@@ -66,9 +74,33 @@ class LingoQuestion(
     @Column(name = "question", length = 1000, nullable = false)
     var question: String = "",
 
-    // 정답 O = true, X = false
+    // 정답 O = true, X = false (O/X 문제만 쓴다)
     @Column(nullable = false)
     var answer: Boolean = true,
+
+    // 객관식: 보기 문장 JSON 배열 + 정답 번호(1부터). 둘 다 null 이면 객관식이 아니다.
+    @Lob
+    @Column(name = "choices_json", columnDefinition = "TEXT")
+    var choicesJson: String? = null,
+
+    @Column(name = "answer_no")
+    var answerNo: Int? = null,
+
+    // 주관식: 정답으로 인정하는 답 JSON 배열. null 이면 주관식이 아니다.
+    @Lob
+    @Column(name = "answers_json", columnDefinition = "TEXT")
+    var answersJson: String? = null,
+
+    // 출처(예: 회계 1급 117회 6번), 보기 상자 글, 문제 그림(data:image/… URL) — 모두 선택
+    @Column(name = "src", length = 100)
+    var src: String? = null,
+
+    @Column(name = "box_text", length = 1500)
+    var boxText: String? = null,
+
+    @Lob
+    @Column(name = "img_data", columnDefinition = "LONGTEXT")
+    var imgData: String? = null,
 
     @Column(name = "explanation", length = 3000, nullable = false)
     var explanation: String = "",

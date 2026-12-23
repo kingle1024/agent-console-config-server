@@ -14,7 +14,20 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 import org.springframework.web.server.ResponseStatusException
 import java.time.LocalDateTime
 
-data class ImportQuestion(val id: String? = null, val cat: String? = null, val q: String? = null, val a: Boolean? = null, val exp: String? = null, val je: String? = null)
+// a 는 O/X 면 불리언, 객관식이면 정답 번호. choices·answers·src·box·img 는 기출 문제용(선택).
+data class ImportQuestion(
+    val id: String? = null,
+    val cat: String? = null,
+    val q: String? = null,
+    val a: Any? = null,
+    val exp: String? = null,
+    val je: String? = null,
+    val choices: List<String>? = null,
+    val answers: List<String>? = null,
+    val src: String? = null,
+    val box: String? = null,
+    val img: String? = null,
+)
 
 data class ImportSet(
     val set: String? = null,
@@ -23,6 +36,8 @@ data class ImportSet(
     val note: String? = null,
     val cats: Map<String, String>? = null,
     val questions: List<ImportQuestion>? = null,
+    val noCommon: Boolean? = null,
+    val noFlow: Boolean? = null,
 )
 
 data class ImportReq(val sets: List<ImportSet>? = null, val docs: Map<String, String>? = null)
@@ -58,22 +73,20 @@ class LingoImportController(
             set.subtitle = input.subtitle?.trim().orEmpty()
             set.note = input.note?.trim().orEmpty()
             set.catsJson = service.catsJson(cats)
+            set.noCommon = input.noCommon.takeIf { it == true }
+            set.noFlow = input.noFlow.takeIf { it == true }
             set.updatedAt = now
             sets.save(set)
             input.questions.orEmpty().forEach { item ->
                 val qid = item.id?.trim().orEmpty()
-                val clean = LingoRules.cleanQuestion(QuestionInput(item.cat, item.q, item.a, item.exp, item.je), cats.keys)
+                val clean = LingoRules.cleanQuestion(QuestionInput(item.cat, item.q, item.a, item.exp, item.je, item.choices, item.answers, item.src, item.box, item.img), cats.keys)
                 val value = clean.question
                 if (qid.isEmpty() || value == null) {
                     skipped.add("$key/$qid: ${clean.error ?: "번호 없음"}")
                     return@forEach
                 }
                 val row = questions.findBySetKeyAndQid(key, qid) ?: LingoQuestion(setKey = key, qid = qid, source = "IMPORT", createdBy = "import", createdAt = now)
-                row.cat = value.cat
-                row.question = value.q
-                row.answer = value.a
-                row.explanation = value.exp
-                row.journal = value.je
+                service.applyClean(row, value)
                 row.status = LingoStatus.APPROVED
                 row.updatedAt = now
                 questions.save(row)
