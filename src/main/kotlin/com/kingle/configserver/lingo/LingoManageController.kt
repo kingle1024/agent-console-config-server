@@ -79,15 +79,11 @@ class LingoManageController(
         val principal = request.lingoPrincipal()
         service.requireManage(principal, set)
         val found = service.requireSet(set)
-        val clean = LingoRules.cleanQuestion(input, service.cats(found).keys)
-        val value = clean.question ?: lingoError(HttpStatus.BAD_REQUEST, clean.error!!)
         val now = LocalDateTime.now()
         val target = if (qid == "new") newQuestion(set, principal.loginId, now) else requireQuestion(set, qid)
-        target.cat = value.cat
-        target.question = value.q
-        target.answer = value.a
-        target.explanation = value.exp
-        target.journal = value.je
+        val clean = LingoRules.cleanQuestion(service.keepExamFields(target.takeIf { qid != "new" }, input), service.cats(found).keys)
+        val value = clean.question ?: lingoError(HttpStatus.BAD_REQUEST, clean.error!!)
+        service.applyClean(target, value)
         target.status = LingoStatus.APPROVED
         target.reviewedBy = principal.loginId
         target.updatedAt = now

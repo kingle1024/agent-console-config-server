@@ -48,7 +48,7 @@ class LingoTestConfig {
         "spring.datasource.driver-class-name=org.h2.Driver",
         "spring.jpa.hibernate.ddl-auto=create-drop",
         "reports.api-key=test-key",
-        "lingo.admins=boss,carol",
+        "lingo.admins=boss,carol,dave",
         "lingo.web-origins=https://lingo.example.com",
     ],
 )
@@ -239,5 +239,58 @@ class LingoApiTest {
         val bad = if (code == "123456") "654321" else "123456"
         repeat(5) { call("POST", "/api/lingo/auth/verify", mapOf("loginId" to "carol", "code" to bad)) }
         assertEquals(401, call("POST", "/api/lingo/auth/verify", mapOf("loginId" to "carol", "code" to code)).status, "5번 틀린 뒤엔 맞는 코드도 거절")
+    }
+
+    @Test
+    fun `기출 묶음 - 객관식, 주관식 이관과 공통 문제 제외, 관리 저장 때 보기 보존`() {
+        importSample()
+        val choice = mapOf("id" to "g1-01", "cat" to "재무", "src" to "1급 1번", "q" to "객관식 문제", "box" to "보기 상자", "choices" to listOf("가", "나", "다", "라"), "a" to 3, "exp" to "다가 맞다", "je" to "")
+        val text = mapOf("id" to "g1-02", "cat" to "재무", "q" to "주관식 문제", "answers" to listOf("계속기업", "계속기업의 가정"), "exp" to "계속기업", "je" to "", "img" to "data:image/png;base64,AAAA")
+        val ox = q("g1-03", "재무", "O/X 문제", false)
+        val badNumber = choice + mapOf("id" to "g1-04", "a" to 9)
+        val exam = mapOf("set" to "exam", "owner" to "기출", "subtitle" to "시험", "cats" to mapOf("재무" to "재무회계"), "noCommon" to true, "noFlow" to true, "questions" to listOf(choice, text, ox, badNumber))
+        val imported = call("POST", "/api/lingo/admin/import", mapOf("sets" to listOf(exam)), headers = mapOf("X-Api-Key" to "test-key"))
+        assertEquals(200, imported.status, imported.body.toString())
+        assertEquals(3, imported.body["questions"].asInt())
+        assertTrue(imported.body["skipped"][0].asString().contains("1~4 사이 번호"), imported.body.toString())
+
+        // 퀴즈: 공통 문제 없이 3문제, 종류별 정답 칸
+        val quiz = call("GET", "/api/lingo/sets/exam").body
+        assertEquals(listOf("g1-01", "g1-02", "g1-03"), quiz["questions"].items().map { it["id"].asString() })
+        assertTrue(quiz["noCommon"].asBoolean())
+        assertTrue(quiz["noFlow"].asBoolean())
+        val summaries = call("GET", "/api/lingo/sets").body.items()
+        assertTrue(summaries.first { it["set"].asString() == "exam" }["noFlow"].asBoolean(), "목록에도 흐름 없음 표시")
+        assertFalse(summaries.first { it["set"].asString() == "alice" }.has("noFlow"))
+        val (c, t, o) = quiz["questions"].items()
+        assertEquals(3, c["a"].asInt())
+        assertEquals(listOf("가", "나", "다", "라"), c["choices"].items().map { it.asString() })
+        assertEquals("보기 상자", c["box"].asString())
+        assertEquals("1급 1번", c["src"].asString())
+        assertFalse(t.has("a"), "주관식은 a 없음")
+        assertEquals("계속기업의 가정", t["answers"][1].asString())
+        assertEquals("data:image/png;base64,AAAA", t["img"].asString())
+        assertFalse(o["a"].asBoolean())
+        assertFalse(o.has("choices"), "O/X 는 보기 칸 없음")
+
+        // 기존 사람 묶음은 그대로 공통 문제가 섞이고 flag 칸이 없다
+        val alice = call("GET", "/api/lingo/sets/alice").body
+        assertTrue(alice["questions"].items().any { it["id"].asString() == "c001" })
+        assertFalse(alice.has("noCommon"))
+
+        // 관리 화면처럼 O/X 칸만 보내도 보기, 정답 번호, 인정 답, 출처, 그림이 남는다
+        val dave = login("dave")
+        val edited = call("PUT", "/api/lingo/manage/sets/exam/questions/g1-01", mapOf("cat" to "재무", "q" to "고친 문제", "a" to true, "exp" to "고친 설명"), dave)
+        assertEquals(200, edited.status, edited.body.toString())
+        assertEquals(3, edited.body["a"].asInt())
+        assertEquals(4, edited.body["choices"].size())
+        assertEquals("1급 1번", edited.body["src"].asString())
+        val editedText = call("PUT", "/api/lingo/manage/sets/exam/questions/g1-02", mapOf("cat" to "재무", "q" to "주관식", "a" to false, "exp" to "설명"), dave)
+        assertEquals("계속기업", editedText.body["answers"][0].asString())
+        assertEquals("data:image/png;base64,AAAA", editedText.body["img"].asString())
+        // 보기를 함께 보내면 바꾼 보기, 번호로 저장
+        val changed = call("PUT", "/api/lingo/manage/sets/exam/questions/g1-01", mapOf("cat" to "재무", "q" to "고친 문제", "choices" to listOf("A", "B"), "a" to 2, "exp" to "설명"), dave)
+        assertEquals(2, changed.body["a"].asInt())
+        assertEquals(listOf("A", "B"), changed.body["choices"].items().map { it.asString() })
     }
 }

@@ -26,7 +26,8 @@ data class AiGuideDto(
     val example: Map<String, Any>,
 )
 
-data class AiQuestionLine(val id: String, val cat: String, val q: String, val a: Boolean, val status: String)
+// a = O/X 면 true·false, 객관식이면 정답 번호, 주관식이면 null
+data class AiQuestionLine(val id: String, val cat: String, val q: String, val a: Any?, val status: String)
 
 /**
  * AI 연결 API — 사람별 AI 토큰(웹에서 발급)으로 호출한다. 할 수 있는 일은 "자기 묶음에 검수 대기 문제 추가" 뿐.
@@ -53,6 +54,7 @@ class LingoAiController(
             maxPerRequest = AI_BATCH_MAX,
             rules = listOf(
                 "문제는 O/X 한 문장입니다. a=true 면 정답 O(맞는 말), a=false 면 정답 X(틀린 말).",
+                "시험 기출처럼 객관식이면 choices(보기 문장 배열)와 a(정답 번호, 1부터)를, 주관식이면 answers(정답으로 인정할 답 배열)를 보냅니다. 보기 상자 글은 box, 출처는 src 에 넣습니다.",
                 "cat 은 cats 의 키(왼쪽 값) 중 하나여야 합니다.",
                 "exp 는 왜 O/X 인지 회계 원리부터 설명합니다(틀렸을 때 보여 줍니다). 계정은 '외화환산이익(840)'처럼 이름과 함께 씁니다.",
                 "je 는 분개 예시(선택)입니다. 형식: 차) 계정 금액 / 대) 계정 금액",
@@ -75,7 +77,7 @@ class LingoAiController(
 
     @GetMapping("/questions")
     fun list(request: HttpServletRequest): List<AiQuestionLine> =
-        questions.findBySetKeyOrderByIdAsc(ownSet(request).setKey).map { AiQuestionLine(it.qid, it.cat, it.question, it.answer, it.status) }
+        questions.findBySetKeyOrderByIdAsc(ownSet(request).setKey).map { AiQuestionLine(it.qid, it.cat, it.question, service.answerValue(it), it.status) }
 
     @PostMapping("/questions")
     @Transactional
@@ -100,13 +102,9 @@ class LingoAiController(
                 else -> {
                     val qid = LingoRules.nextQid(set.setKey, qids)
                     qids.add(qid)
-                    questions.save(
-                        LingoQuestion(
-                            setKey = set.setKey, qid = qid, cat = value.cat, question = value.q, answer = value.a,
-                            explanation = value.exp, journal = value.je, status = LingoStatus.PENDING, source = "AI",
-                            createdBy = principal.loginId, createdAt = now, updatedAt = now,
-                        )
-                    )
+                    val row = LingoQuestion(setKey = set.setKey, qid = qid, status = LingoStatus.PENDING, source = "AI", createdBy = principal.loginId, createdAt = now, updatedAt = now)
+                    service.applyClean(row, value)
+                    questions.save(row)
                     AiAddResult(index, id = qid)
                 }
             }

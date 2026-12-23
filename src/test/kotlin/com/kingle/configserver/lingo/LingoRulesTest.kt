@@ -78,4 +78,40 @@ class LingoRulesTest {
         repeat(50) { assertTrue(Regex("^\\d{6}$").matches(LingoRules.newOtpCode())) }
         assertEquals(64, LingoRules.sha256Hex("x").length)
     }
+
+    @Test
+    fun `객관식은 보기와 정답 번호, 번호가 범위를 벗어나면 거절`() {
+        val ok = LingoRules.cleanQuestion(QuestionInput("기초", "문장", 2, "설명", null, listOf(" 가 ", "나", "다")), cats).question!!
+        assertEquals(listOf("가", "나", "다"), ok.choices)
+        assertEquals(2, ok.answerNo)
+        assertNull(ok.answers)
+        assertEquals(3, LingoRules.cleanQuestion(QuestionInput("기초", "문장", "3", "설명", null, listOf("가", "나", "다")), cats).question!!.answerNo, "숫자 문자열도 번호로")
+        assertEquals("객관식 정답(a)은 1~3 사이 번호여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", 4, "설명", null, listOf("가", "나", "다")), cats).error)
+        assertEquals("객관식 정답(a)은 1~3 사이 번호여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", true, "설명", null, listOf("가", "나", "다")), cats).error)
+        assertEquals("객관식 보기(choices)는 2~6개여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", 1, "설명", null, listOf("가")), cats).error)
+    }
+
+    @Test
+    fun `주관식은 인정 답 목록, 비면 거절`() {
+        val ok = LingoRules.cleanQuestion(QuestionInput("기초", "문장", null, "설명", null, answers = listOf("계속기업", " ")), cats).question!!
+        assertEquals(listOf("계속기업"), ok.answers)
+        assertNull(ok.choices)
+        assertEquals("주관식 인정 답(answers)은 1~10개여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", null, "설명", null, answers = listOf()), cats).error)
+    }
+
+    @Test
+    fun `출처, 보기 상자, 그림은 선택이고 그림은 data 주소만`() {
+        val ok = LingoRules.cleanQuestion(QuestionInput("기초", "문장", true, "설명", null, src = " 1급 1번 ", box = "상자", img = "data:image/jpeg;base64,AA"), cats).question!!
+        assertEquals("1급 1번", ok.src)
+        assertEquals("상자", ok.box)
+        assertEquals("data:image/jpeg;base64,AA", ok.img)
+        assertEquals("그림(img)은 data:image/ 로 시작하는 주소여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", true, "설명", img = "https://x/y.png"), cats).error)
+        assertNotNull(LingoRules.cleanQuestion(QuestionInput("기초", "문장", true, "설명", box = "가".repeat(MAX_BOX + 1)), cats).error)
+    }
+
+    @Test
+    fun `OX 는 종전대로 a 가 불리언이 아니면 거절`() {
+        assertEquals("정답(a)은 true(O) 또는 false(X) 여야 합니다", LingoRules.cleanQuestion(QuestionInput("기초", "문장", 1, "설명"), cats).error)
+        assertEquals(CleanQuestion("기초", "문장", true, "설명", ""), LingoRules.cleanQuestion(QuestionInput("기초", "문장", true, "설명"), cats).question)
+    }
 }
